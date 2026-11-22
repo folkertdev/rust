@@ -599,6 +599,18 @@ fn emit_x86_64_sysv64_va_arg<'ll, 'tcx>(
     // ```
     let layout = layout.peel_transparent_wrappers_from_non_1zst(bx.cx);
 
+    // A `Complex<f128>` is larger than 16 bytes, so it is passed in memory. An `x87_f80` or
+    // `Complex<x87_f80>` is of class X87 or COMPLEX_X87, which is always passed in memory.
+    if layout.is_x87_f80(bx.cx)
+        || matches!(layout.complex_float(bx.cx), Some(Float::F128 | Float::X87F80))
+    {
+        let mem_addr = x86_64_sysv64_va_arg_from_memory(bx, va_list_addr, layout);
+        return PlaceValue::new_sized(mem_addr, layout.align);
+    }
+
+    // A `Complex<f32>` occupies a single eightbyte, so it is passed in one SSE register.
+    let is_complex_f32 = layout.complex_float(bx.cx) == Some(Float::F32);
+
     // AMD64-ABI 3.5.7p5: Step 1. Determine whether type may be passed
     // in the registers. If not go to step 7.
 
@@ -625,6 +637,9 @@ fn emit_x86_64_sysv64_va_arg<'ll, 'tcx>(
     match layout.layout.backend_repr() {
         BackendRepr::Scalar(scalar) => {
             registers_for_primitive(scalar.primitive());
+        }
+        BackendRepr::ScalarPair { .. } if is_complex_f32 => {
+            num_fp_registers += 1;
         }
         BackendRepr::ScalarPair { a: scalar1, b: scalar2, b_offset: _ } => {
             registers_for_primitive(scalar1.primitive());
@@ -705,6 +720,9 @@ fn emit_x86_64_sysv64_va_arg<'ll, 'tcx>(
             Primitive::Float(_) => (bx.inbounds_ptradd(reg_save_area_v, fp_offset_v), layout.align),
             Primitive::Bool => bug!("bool should not be allowed in va_arg"),
         },
+        BackendRepr::ScalarPair { .. } if is_complex_f32 => {
+            (bx.inbounds_ptradd(reg_save_area_v, fp_offset_v), layout.align)
+        }
         BackendRepr::ScalarPair { a: scalar1, b: scalar2, b_offset: offset } => {
             let ty_lo = bx.cx().scalar_pair_element_backend_type(layout, 0, false);
             let ty_hi = bx.cx().scalar_pair_element_backend_type(layout, 1, false);
