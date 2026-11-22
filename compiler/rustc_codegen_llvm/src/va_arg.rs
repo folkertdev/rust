@@ -1249,8 +1249,9 @@ fn next_va_arg_place_value<'ll, 'tcx>(
         Arch::Sparc => {
             std::assert_matches!(stability, CVariadicStatus::Unstable { .. });
 
-            // f128 is passed indirectly.
+            // f128 and complex floats are passed indirectly.
             let pass_mode = match layout.layout.backend_repr() {
+                _ if layout.complex_float(bx.cx).is_some() => PassMode::Indirect,
                 BackendRepr::Scalar(scalar) => match scalar.primitive() {
                     Primitive::Float(Float::F128) => PassMode::Indirect,
                     _ => PassMode::Direct,
