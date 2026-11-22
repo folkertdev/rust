@@ -83,7 +83,7 @@ fn get_param_type_alignment<'ll, 'tcx>(
     bx: &mut Builder<'_, 'll, 'tcx>,
     layout: TyAndLayout<'tcx>,
 ) -> Align {
-    if layout.is_x87_f80(bx) {
+    if layout.is_complex_number(bx) || layout.is_x87_f80(bx) {
         return layout.align;
     }
 
@@ -1053,7 +1053,7 @@ pub(super) fn emit_va_arg<'ll, 'tcx>(
         bx.typed_place_copy(result_place, place, layout);
         IntrinsicResult::WroteIntoPlace
     } else {
-        assert!(layout.backend_repr.is_scalar());
+        assert!(layout.backend_repr.is_scalar() || layout.is_complex_number(bx));
         IntrinsicResult::Operand(bx.load_operand(place.with_type(layout)).val)
     }
 }

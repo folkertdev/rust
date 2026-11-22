@@ -5,17 +5,25 @@
     c_variadic_int128,
     const_destruct,
     const_raw_ptr_comparison,
-    f128
+    complex_numbers,
+    f128,
+    x87_f80
 )]
-#![allow(unused_features)] // c_variadic_int128 is only used on 64-bit targets.
+#![allow(unused_features)] // c_variadic_int128 is only used on 64-bit targets, x87_f80 on x86.
 
 use std::ffi::*;
+use std::num::Complex;
+
+#[cfg(target_arch = "x86")]
+use std::arch::x86::x87_f80;
+#[cfg(target_arch = "x86_64")]
+use std::arch::x86_64::x87_f80;
 
 // In rustc we implement `va_arg` for the callee reading from a VaList, but still rely on LLVM
 // for exactly how to pass c-variadic arguments and for constructing the VaList. Here we test
 // that the rustc implementation works with what LLVM gives us.
 //
-// FIXME: add a roundtrip test for c_longdouble and the types it aliases (x87 f80 and ibm f128).
+// FIXME: add a roundtrip test for c_longdouble and the types it aliases (ibm f128).
 
 #[allow(improper_ctypes_definitions)]
 const unsafe extern "C" fn variadic<T: VaArgSafe>(mut ap: ...) -> (T, T) {
@@ -61,6 +69,66 @@ macro_rules! roundtrip_ptr {
     };
 }
 
+// `Complex` does not implement `PartialEq` in const contexts, so compare the components.
+macro_rules! roundtrip_complex {
+    ($ty:ty, $a:expr, $b:expr) => {
+        const {
+            let a: Complex<$ty> = $a;
+            let b: Complex<$ty> = $b;
+            let (x, y) = variadic::<Complex<$ty>>(a, 0xAAAA_AAAAu32, b);
+            assert!(a.re == x.re && a.im == x.im);
+            assert!(b.re == y.re && b.im == y.im);
+        }
+
+        let a: Complex<$ty> = $a;
+        let b: Complex<$ty> = $b;
+        let (x, y) = variadic::<Complex<$ty>>(a, 0xAAAA_AAAAu32, b);
+        assert!(a.re == x.re && a.im == x.im);
+        assert!(b.re == y.re && b.im == y.im);
+    };
+}
+
+// `x87_f80` does not implement `PartialEq`, so compare the bytes.
+#[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
+const fn x87_f80_eq(x: x87_f80, bytes: [u8; 10]) -> bool {
+    let x = x.to_ne_bytes();
+    let mut i = 0;
+    while i < 10 {
+        if x[i] != bytes[i] {
+            return false;
+        }
+        i += 1;
+    }
+    true
+}
+
+#[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
+macro_rules! roundtrip_x87_f80 {
+    ($a:expr, $b:expr) => {
+        const {
+            let (a, b): ([u8; 10], [u8; 10]) = ($a, $b);
+            let (fa, fb) = (x87_f80::from_ne_bytes(a), x87_f80::from_ne_bytes(b));
+            let (x, y) = variadic::<x87_f80>(fa, 0xAAAA_AAAAu32, fb);
+            assert!(x87_f80_eq(x, a) && x87_f80_eq(y, b));
+
+            let (ca, cb) = (Complex::new(fa, fb), Complex::new(fb, fa));
+            let (x, y) = variadic::<Complex<x87_f80>>(ca, 0xAAAA_AAAAu32, cb);
+            assert!(x87_f80_eq(x.re, a) && x87_f80_eq(x.im, b));
+            assert!(x87_f80_eq(y.re, b) && x87_f80_eq(y.im, a));
+        }
+
+        let (a, b): ([u8; 10], [u8; 10]) = ($a, $b);
+        let (fa, fb) = (x87_f80::from_ne_bytes(a), x87_f80::from_ne_bytes(b));
+        let (x, y) = variadic::<x87_f80>(fa, 0xAAAA_AAAAu32, fb);
+        assert!(x87_f80_eq(x, a) && x87_f80_eq(y, b));
+
+        let (ca, cb) = (Complex::new(fa, fb), Complex::new(fb, fa));
+        let (x, y) = variadic::<Complex<x87_f80>>(ca, 0xAAAA_AAAAu32, cb);
+        assert!(x87_f80_eq(x.re, a) && x87_f80_eq(x.im, b));
+        assert!(x87_f80_eq(y.re, b) && x87_f80_eq(y.im, a));
+    };
+}
+
 fn main() {
     unsafe {
         roundtrip!(i32, -1, -2);
@@ -79,6 +147,9 @@ fn main() {
 
         roundtrip!(f64, 3.14, 6.28);
         roundtrip!(c_double, 3.14, 6.28);
+
+        roundtrip_complex!(f32, Complex::new(1.5, -2.5), Complex::new(f32::MIN, f32::MAX));
+        roundtrip_complex!(f64, Complex::new(1.5, -2.5), Complex::new(f64::MIN, f64::MAX));
 
         static mut A: u32 = 1u32;
         static mut B: u32 = 2u32;
@@ -145,8 +216,16 @@ fn main() {
                 ),
             ) => {
                 roundtrip!(f128, -1.0, f128::MAX);
+                roundtrip_complex!(f128, Complex::new(1.5, -2.5), Complex::new(f128::MIN, f128::MAX));
             }
             _ => { /* unsupported */ }
         }
+
+        // 1.5 and -f80::MAX.
+        #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
+        roundtrip_x87_f80!(
+            [0, 0, 0, 0, 0, 0, 0, 0xc0, 0xff, 0x3f],
+            [0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xfe, 0xff]
+        );
     }
 }

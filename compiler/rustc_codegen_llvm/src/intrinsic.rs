@@ -212,8 +212,10 @@ impl<'ll, 'tcx> Builder<'_, 'll, 'tcx> {
                 }
 
                 'blk: {
-                    // The backend_repr of x87_f80 is not a scalar, so it needs special-casing.
-                    if result_layout.is_x87_f80(self) {
+                    // Complex floats and `x87_f80` are the only non-scalar types that implement
+                    // `VaArgSafe`.
+                    if result_layout.complex_float(self).is_some() || result_layout.is_x87_f80(self)
+                    {
                         break 'blk;
                     }
 
