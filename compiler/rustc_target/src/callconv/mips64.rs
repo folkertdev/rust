@@ -10,7 +10,7 @@ use crate::callconv::{
 
 enum NonTrivialPair<'a, Ty> {
     Single(TyAndLayout<'a, Ty>),
-    Pair(TyAndLayout<'a, Ty>, TyAndLayout<'a, Ty>),
+    Pair(TyAndLayout<'a, Ty>, Size, TyAndLayout<'a, Ty>),
 }
 
 fn extend_integer_width_mips<Ty>(arg: &mut ArgAbi<'_, Ty>, bits: u64) {
@@ -47,7 +47,8 @@ where
                 found = Some(NonTrivialPair::Single(field));
             }
             Some(NonTrivialPair::Single(arg0)) => {
-                found = Some(NonTrivialPair::Pair(arg0, field));
+                let offset = arg0.size.align_to(field.align);
+                found = Some(NonTrivialPair::Pair(arg0, offset, field));
             }
             Some(NonTrivialPair::Pair(..)) => {
                 found = None;
@@ -127,12 +128,12 @@ where
                         return;
                     }
                 }
-                Some(NonTrivialPair::Pair(arg0, arg1)) => {
+                Some(NonTrivialPair::Pair(arg0, offset1, arg1)) => {
                     if let Some(reg0) = float_reg(arg0)
                         && let Some(reg1) = float_reg(arg1)
                     {
                         ret.cast_to_with_attrs(
-                            CastTarget::pair(reg0, reg1),
+                            CastTarget::offset_pair(reg0, offset1, reg1),
                             ArgAttribute::InReg.into(),
                         );
                         return;
