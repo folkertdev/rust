@@ -160,6 +160,41 @@ pub unsafe extern "C" fn test_i64() -> i64 {
 }
 
 #[repr(C)]
+struct ThreeRegStruct {
+    a: i64,
+    b: i32,
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn test_struct() {
+    extern "C" {
+        fn test_struct_sink(_: ThreeRegStruct);
+    }
+    // CHECK-LABEL: test_struct
+
+    // REGPARM0: movl $0, {{.*}}(%esp)
+    // REGPARM0: movl $42, {{.*}}(%esp)
+    // REGPARM0: movl $1, {{.*}}(%esp)
+    // REGPARM0: calll test_struct_sink
+
+    // REGPARM1: movl $0, {{.*}}(%esp)
+    // REGPARM1: movl $42, {{.*}}(%esp)
+    // REGPARM1: movl $1, {{.*}}(%esp)
+    // REGPARM1: calll test_struct_sink
+
+    // REGPARM2: movl $0, {{.*}}(%esp)
+    // REGPARM2: movl $42, {{.*}}(%esp)
+    // REGPARM2: movl $1, {{.*}}(%esp)
+    // REGPARM2: calll test_struct_sink
+
+    // REGPARM3: movl $42, %eax
+    // REGPARM3: xorl %edx, %edx
+    // REGPARM3: movl $1, %ecx
+    // REGPARM3: jmp test_struct_sink
+    unsafe { test_struct_sink(ThreeRegStruct { a: 42, b: 1 }) }
+}
+
+#[repr(C)]
 struct BigStruct {
     x: [u8; 32],
 }

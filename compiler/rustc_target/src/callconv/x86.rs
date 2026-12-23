@@ -1,13 +1,13 @@
 use std::num::NonZeroU32;
 
 use rustc_abi::{
-    AddressSpace, Align, BackendRepr, CanonAbi, Float, HasDataLayout, Primitive, Reg, RegKind,
-    TyAndLayout, X86Call,
+    AddressSpace, Align, BackendRepr, CanonAbi, FieldsShape, Float, HasDataLayout, Primitive, Reg,
+    RegKind, TyAndLayout, X86Call,
 };
 
 use crate::callconv::{
     ArgAbi, ArgAttribute, ArgAttributes, CastTarget, ComputeCallConv, FnAbi, IndirectMode,
-    PassMode, TyAbiInterface,
+    PassMode, TyAbiInterface, Uniform,
 };
 use crate::spec::{HasTargetSpec, HasX86AbiOpt, RustcAbi};
 
@@ -41,6 +41,63 @@ where
             }
             _ => false,
         };
+    }
+}
+
+/// Does GCC use GPRs to pass this argument when using regparm?
+///
+/// Note that this function looks purely at the structure, not at whether the
+/// type would actually fit in the remaining GPR registers.
+fn argument_uses_gprs<'a, Ty, C>(mut layout: TyAndLayout<'a, Ty>, cx: &C) -> bool
+where
+    Ty: TyAbiInterface<'a, C> + Copy,
+    C: HasDataLayout,
+{
+    // The outermost register-sized value.
+    let mut leaf = None;
+
+    let outer_size = layout.size;
+    loop {
+        // Default to GPR when there is an over-aligned ZST field.
+        if layout.size != outer_size {
+            return true;
+        }
+
+        if layout.is_complex_number(cx) {
+            return false;
+        }
+
+        if layout.is_x87_f80(cx) {
+            return false;
+        }
+
+        // GCC rejects vectors, clang allows them but this is considered a bug.
+        if let BackendRepr::SimdVector { .. } = layout.backend_repr {
+            return false;
+        }
+
+        // Unions are always passed in GPRs.
+        if let FieldsShape::Union(_) = layout.fields {
+            return true;
+        }
+
+        // Look at the backend_repr (and not the type!) because for f16b (a float)
+        // the transparent wrapper is peeled off giving the inner u16 (an integer).
+        if leaf.is_none()
+            && let BackendRepr::Scalar(scalar) = layout.backend_repr
+        {
+            leaf = Some(scalar);
+        }
+
+        match layout.non_zst_field_ignore_alignment(cx) {
+            Some((_, field)) => layout = field,
+            None => break,
+        }
+    }
+
+    match leaf {
+        Some(s) => !matches!(s.primitive(), Primitive::Float(_)),
+        _ => true,
     }
 }
 
@@ -255,7 +312,19 @@ where
             // This branch and cast are not technically required, but it makes the IR more readable.
             arg.cast_to(Reg::x87_f80());
         } else if arg.layout.is_aggregate() {
-            classify_arg_aggregate_byval(cx, arg);
+            if matches!(self.opts.flavor, Flavor::General { .. })
+                && argument_uses_gprs(arg.layout, cx)
+                && self.inregs.claim_registers(arg.layout.size.bytes().div_ceil(4))
+            {
+                arg.cast_to_with_attrs(
+                    Uniform::new(Reg::i32(), arg.layout.size),
+                    ArgAttribute::InReg.into(),
+                );
+
+                return;
+            } else {
+                classify_arg_aggregate_byval(cx, arg);
+            }
         } else if cx.target_spec().is_like_darwin {
             arg.extend_integer_width_to(32);
         } else {
