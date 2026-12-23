@@ -78,7 +78,7 @@ where
 
         if arg.layout.pass_indirectly_in_non_rustic_abis(cx) {
             arg.make_indirect();
-            self.inregs.fill_inregs(cx, arg);
+            self.inregs.fill_inregs(cx, arg, self.opts.flavor);
             return;
         }
 
@@ -124,6 +124,6 @@ where
             arg.extend_integer_width_to_without_assuming_extension(32);
         }
 
-        self.inregs.fill_inregs(cx, arg);
+        self.inregs.fill_inregs(cx, arg, self.opts.flavor);
     }
 }

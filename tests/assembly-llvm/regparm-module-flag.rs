@@ -132,3 +132,29 @@ pub unsafe extern "C" fn test_i32_variadic() -> i32 {
     // CHECK: retl
     unsafe { test_i32_variadic_sink(1, 2, 3) }
 }
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn test_i64() -> i64 {
+    extern "C" {
+        fn test_i64_sink(_: i64) -> i64;
+    }
+
+    // CHECK-LABEL: test_i64
+
+    // REGPARM0: pushl
+    // REGPARM0: pushl
+    // REGPARM0: calll test_i64_sink
+
+    // REGPARM1: pushl
+    // REGPARM1: pushl
+    // REGPARM1: calll test_i64_sink
+
+    // REGPARM2: movl $42, %eax
+    // REGPARM2: xorl %edx, %edx
+    // REGPARM2: jmp test_i64_sink
+
+    // REGPARM3: movl $42, %eax
+    // REGPARM3: xorl %edx, %edx
+    // REGPARM3: jmp test_i64_sink
+    unsafe { test_i64_sink(42i64) }
+}

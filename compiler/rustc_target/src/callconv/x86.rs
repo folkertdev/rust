@@ -266,7 +266,7 @@ where
             classify_arg(cx, arg);
         }
 
-        self.inregs.fill_inregs(cx, arg);
+        self.inregs.fill_inregs(cx, arg, self.opts.flavor);
     }
 }
 
@@ -313,8 +313,12 @@ impl X86InRegs {
         fits
     }
 
-    pub(crate) fn fill_inregs<'a, Ty, C>(&mut self, cx: &C, arg: &mut ArgAbi<'a, Ty>)
-    where
+    pub(crate) fn fill_inregs<'a, Ty, C>(
+        &mut self,
+        cx: &C,
+        arg: &mut ArgAbi<'a, Ty>,
+        flavor: Flavor,
+    ) where
         Ty: TyAbiInterface<'a, C> + Copy,
     {
         if self.free_regs == 0 {
@@ -358,9 +362,13 @@ impl X86InRegs {
             return;
         }
 
-        if arg.layout.size.bits() <= 32 && unit.kind == RegKind::Integer {
-            attrs.set(ArgAttribute::InReg);
+        let is_ptr_or_int = arg.layout.size.bits() <= 32 && unit.kind == RegKind::Integer;
+
+        if !is_ptr_or_int && matches!(flavor, Flavor::Fastcall | Flavor::Vectorcall) {
+            return;
         }
+
+        attrs.set(ArgAttribute::InReg);
     }
 }
 
