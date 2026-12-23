@@ -159,81 +159,67 @@ where
     }
 }
 
-fn classify_arg<'a, Ty, C>(cx: &C, arg: &mut ArgAbi<'a, Ty>)
+fn classify_arg_aggregate_byval<'a, Ty, C>(cx: &C, arg: &mut ArgAbi<'a, Ty>)
 where
     Ty: TyAbiInterface<'a, C> + Copy,
     C: HasDataLayout + HasTargetSpec,
 {
     let t = cx.target_spec();
 
-    if arg.layout.is_x87_f80(cx) {
-        // This branch and cast are not technically required, but it makes the IR more readable.
-        arg.cast_to(Reg::x87_f80());
-        return;
-    } else if arg.layout.is_aggregate() {
-        // We need to compute the alignment of the `byval` argument. The rules can be found in
-        // `X86_32ABIInfo::getTypeStackAlignInBytes` in Clang's `TargetInfo.cpp`. Summarized
-        // here, they are:
-        //
-        // 1. If the natural alignment of the type is <= 4, the alignment is 4.
-        //
-        // 2. Otherwise, on Linux, the alignment of any vector type is the natural alignment.
-        // This doesn't matter here because we only pass aggregates via `byval`, not vectors.
-        //
-        // 3. Otherwise, on Apple platforms, the alignment of anything that contains a vector
-        // type is 16.
-        //
-        // 4. If none of these conditions are true, the alignment is 4.
+    // We need to compute the alignment of the `byval` argument. The rules can be found in
+    // `X86_32ABIInfo::getTypeStackAlignInBytes` in Clang's `TargetInfo.cpp`. Summarized
+    // here, they are:
+    //
+    // 1. If the natural alignment of the type is <= 4, the alignment is 4.
+    //
+    // 2. Otherwise, on Linux, the alignment of any vector type is the natural alignment.
+    // This doesn't matter here because we only pass aggregates via `byval`, not vectors.
+    //
+    // 3. Otherwise, on Apple platforms, the alignment of anything that contains a vector
+    // type is 16.
+    //
+    // 4. If none of these conditions are true, the alignment is 4.
 
-        fn contains_vector<'a, Ty, C>(cx: &C, layout: TyAndLayout<'a, Ty>) -> bool
-        where
-            Ty: TyAbiInterface<'a, C> + Copy,
-        {
-            match layout.backend_repr {
-                BackendRepr::Scalar(_) | BackendRepr::ScalarPair { .. } => false,
-                BackendRepr::SimdVector { .. } => true,
-                BackendRepr::Memory { .. } => {
-                    for i in 0..layout.fields.count() {
-                        if contains_vector(cx, layout.field(cx, i)) {
-                            return true;
-                        }
+    fn contains_vector<'a, Ty, C>(cx: &C, layout: TyAndLayout<'a, Ty>) -> bool
+    where
+        Ty: TyAbiInterface<'a, C> + Copy,
+    {
+        match layout.backend_repr {
+            BackendRepr::Scalar(_) | BackendRepr::ScalarPair { .. } => false,
+            BackendRepr::SimdVector { .. } => true,
+            BackendRepr::Memory { .. } => {
+                for i in 0..layout.fields.count() {
+                    if contains_vector(cx, layout.field(cx, i)) {
+                        return true;
                     }
-                    false
                 }
-                BackendRepr::SimdScalableVector { .. } => {
-                    panic!("scalable vectors are unsupported")
-                }
+                false
+            }
+            BackendRepr::SimdScalableVector { .. } => {
+                panic!("scalable vectors are unsupported")
             }
         }
-
-        // FIXME: we handle Complex<f128> below, but in general don't match GCC for aggregates
-        // containing f128. E.g. `#[repr(C)] struct Foo(f128)` is not currently ABI-compatible
-        // with GCC.
-
-        let byval_align = if arg.layout.align < Align::FOUR {
-            // (1.)
-            Align::FOUR
-        } else if !t.is_like_darwin && arg.layout.complex_float(cx) == Some(Float::F128) {
-            // GCC aligns `_Complex _Float128` to 16 bytes, like a scalar `f128`.
-            Align::SIXTEEN
-        } else if t.is_like_darwin && contains_vector(cx, arg.layout) {
-            // (3.)
-            Align::SIXTEEN
-        } else {
-            // (4.)
-            Align::FOUR
-        };
-
-        arg.pass_by_stack_offset(Some(byval_align));
-    } else if t.is_like_darwin {
-        arg.extend_integer_width_to(32);
-    } else {
-        // The x86 psABI does not require extension of integer arguments (except for bools to
-        // 8 bits). However, Clang prior to version 24 assumes extended arguments. To be
-        // compatible with both old Clang and the psABI, extend at the call-site, without
-        // assuming extension in the callee.
-        arg.extend_integer_width_to_without_assuming_extension(32);
     }
+
+    // FIXME: we handle Complex<f128> below, but in general don't match GCC for aggregates
+    // containing f128. E.g. `#[repr(C)] struct Foo(f128)` is not currently ABI-compatible
+    // with GCC.
+
+    let byval_align = if arg.layout.align < Align::FOUR {
+        // (1.)
+        Align::FOUR
+    } else if !t.is_like_darwin && arg.layout.complex_float(cx) == Some(Float::F128) {
+        // GCC aligns `_Complex _Float128` to 16 bytes, like a scalar `f128`.
+        Align::SIXTEEN
+    } else if t.is_like_darwin && contains_vector(cx, arg.layout) {
+        // (3.)
+        Align::SIXTEEN
+    } else {
+        // (4.)
+        Align::FOUR
+    };
+
+    arg.pass_by_stack_offset(Some(byval_align));
 }
 
 pub(crate) struct X86CallConv {
@@ -265,8 +251,19 @@ where
 
         if arg.layout.pass_indirectly_in_non_rustic_abis(cx) {
             arg.make_indirect();
+        } else if arg.layout.is_x87_f80(cx) {
+            // This branch and cast are not technically required, but it makes the IR more readable.
+            arg.cast_to(Reg::x87_f80());
+        } else if arg.layout.is_aggregate() {
+            classify_arg_aggregate_byval(cx, arg);
+        } else if cx.target_spec().is_like_darwin {
+            arg.extend_integer_width_to(32);
         } else {
-            classify_arg(cx, arg);
+            // The x86 psABI does not require extension of integer arguments (except for bools to
+            // 8 bits). However, Clang prior to version 24 assumes extended arguments. To be
+            // compatible with both old Clang and the psABI, extend at the call-site, without
+            // assuming extension in the callee.
+            arg.extend_integer_width_to_without_assuming_extension(32);
         }
 
         self.inregs.fill_inregs(cx, arg, self.opts.flavor);
