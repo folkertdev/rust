@@ -253,6 +253,9 @@ where
 
     fn compute_ret_abi(&mut self, cx: &C, ret: &mut ArgAbi<'a, Ty>) {
         classify_ret(cx, self.opts, ret);
+
+        // Pass the sret pointer in a register if we can.
+        self.inregs.inreg_indirect_return(ret, self.opts.flavor);
     }
 
     fn compute_arg_abi(&mut self, cx: &C, arg: &mut ArgAbi<'a, Ty>, _is_vararg: bool) {
@@ -311,6 +314,22 @@ impl X86InRegs {
         self.free_regs = self.free_regs.saturating_sub(count);
 
         fits
+    }
+
+    pub(crate) fn inreg_indirect_return<'a, Ty>(
+        &mut self,
+        ret: &mut ArgAbi<'a, Ty>,
+        flavor: Flavor,
+    ) {
+        let PassMode::Indirect { ref mut attrs, .. } = ret.mode else { return };
+
+        if !matches!(flavor, Flavor::General { .. }) {
+            return;
+        }
+
+        if self.claim_registers(1) {
+            attrs.set(ArgAttribute::InReg);
+        }
     }
 
     pub(crate) fn fill_inregs<'a, Ty, C>(

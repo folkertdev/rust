@@ -69,6 +69,9 @@ where
         } else {
             ret.extend_integer_width_to(32);
         }
+
+        // Pass the sret pointer in a register if we can.
+        self.inregs.inreg_indirect_return(ret, self.opts.flavor);
     }
 
     fn compute_arg_abi(&mut self, cx: &C, arg: &mut ArgAbi<'a, Ty>, _is_vararg: bool) {

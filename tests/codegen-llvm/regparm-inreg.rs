@@ -230,3 +230,17 @@ pub struct S18 {
 // regparm3: @pass_struct_singleton_array_float(ptr {{.*}} byval([4 x i8]) {{.*}} %_1, i32 inreg noundef %_2, i32 inreg noundef %_3, i32 inreg noundef %_4)
 #[no_mangle]
 pub extern "C" fn pass_struct_singleton_array_float(_: S18, _: i32, _: i32, _: i32) {}
+
+#[repr(C)]
+struct BigStruct {
+    x: [u8; 32],
+}
+
+// regparm0: @force_hidden_sret(ptr{{.*}} sret([32 x i8]){{.*}} %_0, i32 noundef %a, i32 noundef %b, i32 noundef %c)
+// regparm1: @force_hidden_sret(ptr{{.*}} inreg{{.*}} sret([32 x i8]){{.*}} %_0, i32 noundef %a, i32 noundef %b, i32 noundef %c)
+// regparm2: @force_hidden_sret(ptr{{.*}} inreg{{.*}} sret([32 x i8]){{.*}} %_0, i32 inreg noundef %a, i32 noundef %b, i32 noundef %c)
+// regparm3: @force_hidden_sret(ptr{{.*}} inreg{{.*}} sret([32 x i8]){{.*}} %_0, i32 inreg noundef %a, i32 inreg noundef %b, i32 noundef %c)
+#[unsafe(no_mangle)]
+pub extern "C" fn force_hidden_sret(a: i32, b: i32, c: i32) -> BigStruct {
+    loop {}
+}
