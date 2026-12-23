@@ -302,6 +302,17 @@ impl X86InRegs {
         X86InRegs { free_regs }
     }
 
+    /// Claim N registers.
+    ///
+    /// If insufficient registers remain, the number of free registers is set to zero.
+    fn claim_registers(&mut self, count: u64) -> bool {
+        let fits = count <= self.free_regs;
+
+        self.free_regs = self.free_regs.saturating_sub(count);
+
+        fits
+    }
+
     pub(crate) fn fill_inregs<'a, Ty, C>(&mut self, cx: &C, arg: &mut ArgAbi<'a, Ty>)
     where
         Ty: TyAbiInterface<'a, C> + Copy,
@@ -312,8 +323,7 @@ impl X86InRegs {
 
         let attrs = match arg.mode {
             PassMode::Indirect { ref mut attrs, address_space: _, mode: IndirectMode::Pointer } => {
-                if self.free_regs > 0 {
-                    self.free_regs -= 1;
+                if self.claim_registers(1) {
                     attrs.set(ArgAttribute::InReg);
                 }
 
@@ -344,19 +354,12 @@ impl X86InRegs {
             return;
         }
 
-        if size_in_regs > self.free_regs {
-            self.free_regs = 0;
+        if !self.claim_registers(size_in_regs) {
             return;
         }
-
-        self.free_regs -= size_in_regs;
 
         if arg.layout.size.bits() <= 32 && unit.kind == RegKind::Integer {
             attrs.set(ArgAttribute::InReg);
-        }
-
-        if self.free_regs == 0 {
-            return;
         }
     }
 }
